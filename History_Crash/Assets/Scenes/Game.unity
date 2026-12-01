@@ -4794,6 +4794,11 @@ MonoBehaviour:
   _bossHealth: {fileID: 2102868731}
   _gameFlowSource: {fileID: 0}
   _bossDamage: 20
+  _pillarNamePrefix: Zedtop
+  _tileSize: 0.975
+  _pillarSearchRadius: 5
+  _autoForceMove: 0
+  _autoForceMoveInterval: 10
 --- !u!114 &650339049
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -39725,7 +39730,7 @@ MonoBehaviour:
   _sunHitRadius: 2.4
   _trapHitRadius: 0.6
   _dodgeHeight: 0.45
-  _cIgnoreInvulnerability: 1
+  _cIgnoreInvulnerability: 0
   _aFlightSpeed: 20
   _aOvershoot: 6
   _cFlightSpeed: 28
