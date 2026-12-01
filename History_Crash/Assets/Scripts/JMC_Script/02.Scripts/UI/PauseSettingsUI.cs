@@ -64,8 +64,11 @@ namespace HistoryCrash.UI
         private TextMeshProUGUI _rightTitle;
         private GameObject _settingsPage, _controlsPage;
         private readonly TextMeshProUGUI[] _menu = new TextMeshProUGUI[5];
-        private Image _selL, _selR, _selLine;
+        private Image _selL, _selR;
         private int _page = 1;   // 1 Settings, 2 Controls
+        // 메뉴 칸마다 하는 일: 0 Resume, 1 Settings, 2 Controls, 3 Main Menu, 4 Quit, 5 Retry(게임 씬만)
+        private int[] _menuAct = { 0, 1, 2, 3, 4 };
+        private int MenuSlot(int _act) { return System.Array.IndexOf(_menuAct, _act); }
         private float _prevTimeScale = 1f;
         private Sequence _fade;
         private Slider _sens, _master, _music, _sfx, _bright; private Toggle _invert, _full;
@@ -225,13 +228,14 @@ namespace HistoryCrash.UI
         // ================= 메뉴 =================
         private void OnMenu(int _i)
         {
-            switch (_i)
+            switch (_menuAct[_i])
             {
                 case 0: Close(); break;
                 case 1: ShowPage(1); break;
                 case 2: ShowPage(2); break;
                 case 3: GoMainMenu(); break;
                 case 4: Quit(); break;
+                case 5: Retry(); break;
             }
         }
 
@@ -240,15 +244,15 @@ namespace HistoryCrash.UI
             _page = _p;
             _settingsPage.SetActive(_p == 1); _controlsPage.SetActive(_p == 2);
             _rightTitle.text = _p == 1 ? "Settings" : "Controls";
-            // 고른 메뉴: 양옆 마름모 + 밑줄
-            var _t = _menu[_p];
+            // 고른 메뉴: 양옆 마름모(밑줄은 사용자 요청으로 없앰 12-01)
+            int _s = MenuSlot(_p);
+            if (_s < 0) return;
+            var _t = _menu[_s];
             float _w = _t.GetPreferredValues(_t.text).x;
             Vector2 _c = _t.rectTransform.anchoredPosition;
             _selL.rectTransform.anchoredPosition = _c + new Vector2(-_w / 2f - 9f, 0f);
             _selR.rectTransform.anchoredPosition = _c + new Vector2(_w / 2f + 9f, 0f);
-            _selLine.rectTransform.anchoredPosition = _c + new Vector2(0f, -8f);
-            _selLine.rectTransform.sizeDelta = new Vector2(_w, 2.2f);
-            for (int i = 0; i < _menu.Length; i++) SetRgb(_menu[i], i == _p ? RUBY : INK);   // 고른 메뉴는 루비색
+            for (int i = 0; i < _menu.Length; i++) SetRgb(_menu[i], i == _s ? RUBY : INK);   // 고른 메뉴는 루비색
         }
 
         // ================= 메인메뉴로 =================
@@ -286,6 +290,58 @@ namespace HistoryCrash.UI
 #endif
             });
             _fade = _seq;
+        }
+
+        /// <summary>Retry: Main Menu와 같은 연출(글자 걷힘 → 도감이 화면 가득 → 검정) 뒤 지금 씬을 처음부터(보스 등장 연출은 건너뜀). 클리어·게임 오버 Retry와 같은 규칙</summary>
+        private void Retry()
+        {
+            if (_busy) return;
+            _busy = true;
+            _fade?.Kill();
+            var _black = new Color(0f, 0f, 0f, 1f);
+            Color _d0 = _dimImg.color;
+            Vector2 _p0 = _book.anchoredPosition; float _s0 = _book.localScale.x, _s1 = 1700f / 740f;
+            var _seq = DOTween.Sequence().SetUpdate(true).SetLink(gameObject);
+            _seq.Append(DOVirtual.Float(1f, 0f, 0.15f, SetContent).SetEase(Ease.Linear));
+            _seq.Append(DOVirtual.Float(0f, 1f, 0.7f, _u =>
+            {
+                _book.localScale = Vector3.one * Mathf.Lerp(_s0, _s1, _u);
+                _book.anchoredPosition = Vector2.Lerp(_p0, Vector2.zero, _u);
+                _dimImg.color = Color.Lerp(_d0, _black, _u);
+            }).SetEase(Ease.InOutSine));
+            _seq.Append(_bookImg.DOFade(0f, 0.35f).SetEase(Ease.InSine));
+            _seq.OnComplete(() =>
+            {
+                PlayerPrefs.Save();
+                Time.timeScale = 1f;
+                var _scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+                HistoryCrash.Cutscene.BossIntroCutscene.SkipNext = true;
+                BlackCarryOver();   // 이 설정창은 씬과 함께 사라지므로, 새 씬까지 이어 가는 검은 막을 따로 둠
+                if (Application.CanStreamedLevelBeLoaded(_scene.name)) UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(_scene.name);
+#if UNITY_EDITOR
+                else UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(_scene.path, new UnityEngine.SceneManagement.LoadSceneParameters(UnityEngine.SceneManagement.LoadSceneMode.Single));
+#else
+                else { HistoryCrash.Cutscene.BossIntroCutscene.SkipNext = false; Debug.LogWarning("[PauseSettingsUI] 지금 씬이 빌드 목록에 없어 다시 시작할 수 없습니다: " + _scene.name); }
+#endif
+            });
+            _fade = _seq;
+        }
+
+        // 화면 전체 검은 막: 새 씬이 열린 뒤 0.6초에 걸쳐 걷히고 사라짐
+        private static void BlackCarryOver()
+        {
+            var _go = new GameObject("RetryBlack", typeof(Canvas), typeof(UnityEngine.UI.Image));
+            DontDestroyOnLoad(_go);
+            var _cv = _go.GetComponent<Canvas>(); _cv.renderMode = RenderMode.ScreenSpaceOverlay; _cv.sortingOrder = 200;
+            var _img = _go.GetComponent<UnityEngine.UI.Image>(); _img.color = Color.black; _img.raycastTarget = false;
+            UnityEngine.Events.UnityAction<UnityEngine.SceneManagement.Scene, UnityEngine.SceneManagement.LoadSceneMode> _on = null;
+            _on = (_s, _m) =>
+            {
+                UnityEngine.SceneManagement.SceneManager.sceneLoaded -= _on;
+                if (!_img) return;
+                _img.DOFade(0f, 0.6f).SetDelay(0.05f).SetUpdate(true).SetLink(_go).OnComplete(() => Destroy(_go));
+            };
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += _on;
         }
 
         private static void Quit()
@@ -378,7 +434,10 @@ namespace HistoryCrash.UI
 
             // ---- 왼쪽: 메뉴 ----
             Label("Pause", 323, 157, 27f, TextAlignmentOptions.Center, 200, INK);
-            string[] _names = { "Resume", "Settings", "Controls", "Main Menu", "Quit Game" };
+            // 게임 씬: Controls 대신 Resume 아래에 Retry(사용자 요청 12-01). 메인메뉴 설정창은 그대로
+            bool _inGame = !FindFirstObjectByType<MainMenuController>();
+            string[] _names = _inGame ? new[] { "Resume", "Retry", "Settings", "Main Menu", "Quit Game" } : new[] { "Resume", "Settings", "Controls", "Main Menu", "Quit Game" };
+            _menuAct = _inGame ? new[] { 0, 5, 1, 3, 4 } : new[] { 0, 1, 2, 3, 4 };
             for (int i = 0; i < _names.Length; i++)
             {
                 float _y = 222 + i * 38;
@@ -389,7 +448,6 @@ namespace HistoryCrash.UI
                 if (i < _names.Length - 1) Line(302, _y + 19, 342, 1f, INK_SOFT);
             }
             _selL = Picture("UI_Settings_Diamond", 0, 0, 6f, 6f); _selR = Picture("UI_Settings_Diamond", 0, 0, 6f, 6f);
-            _selLine = Picture("UI_Settings_Line", 0, 0, 10f, 2.2f);
             var _esc = Label("Esc  ·  Close", 322, 408, 14.5f, TextAlignmentOptions.Center, 160, INK);
             MakeButton(_esc, Close);
 
@@ -493,7 +551,8 @@ namespace HistoryCrash.UI
             var _fill = NewImage("Fill", _fillArea, Sprite("UI_Settings_Fill")); Stretch(_fill.rectTransform);
             var _handleArea = new GameObject("HandleArea", typeof(RectTransform)).GetComponent<RectTransform>(); _handleArea.SetParent(_root, false); Stretch(_handleArea);
             var _handle = NewImage("Knob", _handleArea, Sprite("UI_Settings_Knob"));
-            _handle.raycastTarget = true; _handle.rectTransform.sizeDelta = new Vector2(13f, 13f);
+            // 슬라이더가 손잡이를 홈 높이(12)로 늘린 뒤 sizeDelta.y를 더하므로, 1을 더해 13×13 원으로(13이면 25로 길쭉해져 위아래 줄과 겹쳤음)
+            _handle.raycastTarget = true; _handle.rectTransform.sizeDelta = new Vector2(13f, 13f - 12f);
             var _s = _root.gameObject.AddComponent<Slider>();
             _s.fillRect = _fill.rectTransform; _s.handleRect = _handle.rectTransform; _s.targetGraphic = _handle;
             _s.transition = Selectable.Transition.None; _s.navigation = new Navigation { mode = Navigation.Mode.None };
@@ -622,7 +681,7 @@ namespace HistoryCrash.UI
             if (_c && SoundManager.Instance) SoundManager.Instance.PlaySfx(_c, 0.9f);
         }
 
-        private bool IsSelectedMenu(TextMeshProUGUI _t) { return _page >= 0 && _page < _menu.Length && _menu[_page] == _t; }
+        private bool IsSelectedMenu(TextMeshProUGUI _t) { int _s = MenuSlot(_page); return _s >= 0 && _menu[_s] == _t; }
 
         // 알파(언어 선택의 흐림 등)는 그대로 두고 색만 바꿈
         private static void SetRgb(TextMeshProUGUI _t, Color _c) { if (_t) _t.color = new Color(_c.r, _c.g, _c.b, _t.color.a); }
