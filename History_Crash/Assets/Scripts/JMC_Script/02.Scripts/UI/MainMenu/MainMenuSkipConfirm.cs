@@ -10,23 +10,31 @@ using UnityEngine.UI;
 namespace HistoryCrash.UI
 {
     /// <summary>
-    /// 메인메뉴 도감의 튜토리얼 장에서 '튜토리얼 건너뛰기'(Esc·클릭)를 눌렀을 때 정말 건너뛸지 묻는 작은 양피지 팝업.
+    /// 메인메뉴 도감에서 '튜토리얼 건너뛰기'·'모두 건너뛰기'(Esc·클릭)를 눌렀을 때 정말 건너뛸지 묻는 팝업.
+    /// - 찢긴 가장자리의 가로 양피지(Art/Resources/UI/Parchment/UI_Parchment, 원본 Art/UI/Parchment)가 두루마리처럼 펼쳐짐.
+    /// - 위에 질문, 가운데 설명, 아래에 '건너뛰기 · 계속 보기'를 나란히.
     /// - AskAsync()가 true면 건너뛰기, false면 계속 보기. Enter = 건너뛰기, Esc = 계속 보기.
-    /// - 글꼴·색은 도감과 같은 잉크(EB Garamond, 한국어는 컴퓨터의 한글 글꼴)와 설정창 장식 그림을 쓴다.
+    /// - 글꼴·색은 도감과 같은 잉크(EB Garamond, 한국어는 컴퓨터의 한글 글꼴), 고른 글자는 루비색(설정창과 같음).
     /// - MainMenuController가 실행 중에 스스로 만든다(씬 수정 없음).
     /// </summary>
     public class MainMenuSkipConfirm : MonoBehaviour
     {
         private const string TEX = "UI/Settings/";
+        private const string PARCHMENT = "UI/Parchment/UI_Parchment";
         private static readonly Color INK = new Color32(30, 16, 4, 255);
-        private static readonly Color INK_SOFT = new Color32(55, 34, 14, 230);
-        private static readonly Color RUBY = new Color32(150, 22, 28, 255);
-        private static readonly Color PAPER = new Color32(236, 222, 186, 255);
-        private static readonly Vector2 PANEL_SIZE = new Vector2(760f, 380f);
+        private static readonly Color INK_SOFT = new Color32(48, 28, 10, 240);
+        private static readonly Color RUBY = new Color32(140, 18, 22, 255);
+        private static readonly Color PAPER = new Color32(196, 160, 112, 255);   // 그림이 없을 때(에셋 미공유) 대신 쓰는 종이색
+        private static readonly Vector2 SHEET_PX = new Vector2(1024f, 400f);       // 양피지 그림 크기(아래 좌표의 기준)
+
+        [SerializeField, Tooltip("양피지 표시 너비(기준 해상도 1920×1080의 px)")] private float _sheetWidth = 1080f;
+        [SerializeField, Range(0f, 1f)] private float _dim = 0.6f;
+        [SerializeField, Tooltip("펼쳐지는 시간(초)")] private float _openTime = 0.38f;
 
         private Canvas _canvas;
-        private CanvasGroup _group;
-        private RectTransform _panel;
+        private CanvasGroup _group, _contentGroup;
+        private RectTransform _sheet;
+        private Image _dimImg;
         private TMP_FontAsset _enFont, _koFont;
         private AudioClip _hoverClip, _pageClip;
         private int _answer;   // 0 = 아직, 1 = 건너뛰기, 2 = 계속 보기
@@ -53,15 +61,22 @@ namespace HistoryCrash.UI
         public async UniTask<bool> AskAsync(CancellationToken _token, string _titleText = null, string _bodyText = null)
         {
             _answer = 0;
-            _title.text = _titleText ?? TUTORIAL_TITLE;
-            _body.text = _bodyText ?? TUTORIAL_BODY;
+            SetText(_title, _titleText ?? TUTORIAL_TITLE, 48f);
+            SetText(_body, _bodyText ?? TUTORIAL_BODY, 24f);
             _canvas.enabled = true;
             _group.interactable = _group.blocksRaycasts = true;
-            PlaySfx(_pageClip, 0.7f);
-            _group.DOKill(); _panel.DOKill();
-            _group.alpha = 0f; _panel.localScale = Vector3.one * 0.9f;
-            _group.DOFade(1f, 0.18f).SetUpdate(true).SetLink(gameObject);
-            _panel.DOScale(1f, 0.25f).SetEase(Ease.OutBack).SetUpdate(true).SetLink(gameObject);
+            PlaySfx(_pageClip, 0.9f);
+
+            // 두루마리처럼 가운데에서 위아래로 펼쳐지고, 다 펼쳐지면 글자가 번져 나타남
+            _group.DOKill(); _sheet.DOKill(); _dimImg.DOKill(); _contentGroup.DOKill();
+            _group.alpha = 1f;
+            _dimImg.color = new Color(0f, 0f, 0f, 0f);
+            _dimImg.DOFade(_dim, 0.2f).SetUpdate(true).SetLink(gameObject);
+            _sheet.localScale = new Vector3(1f, 0.04f, 1f);
+            _contentGroup.alpha = 0f;
+            DOTween.Sequence().SetUpdate(true).SetLink(gameObject)
+                .Append(_sheet.DOScaleY(1f, _openTime).SetEase(Ease.OutBack, 1.2f))
+                .Append(_contentGroup.DOFade(1f, 0.18f));
 
             // 연 Esc 입력이 바로 '계속 보기'로 이어지지 않게 한 프레임 넘김
             await UniTask.NextFrame(_token);
@@ -75,8 +90,11 @@ namespace HistoryCrash.UI
 
             bool _skip = _answer == 1;
             _group.interactable = _group.blocksRaycasts = false;
-            _group.DOFade(0f, 0.15f).SetUpdate(true).SetLink(gameObject);
-            await UniTask.Delay(System.TimeSpan.FromSeconds(0.15f), DelayType.UnscaledDeltaTime, cancellationToken: _token);
+            // 닫을 때: 글자가 걷히고 위아래로 말려 들어감
+            _contentGroup.DOFade(0f, 0.1f).SetUpdate(true).SetLink(gameObject);
+            _sheet.DOScaleY(0.04f, 0.2f).SetEase(Ease.InCubic).SetUpdate(true).SetLink(gameObject);
+            _group.DOFade(0f, 0.2f).SetEase(Ease.InQuad).SetUpdate(true).SetLink(gameObject);
+            await UniTask.Delay(System.TimeSpan.FromSeconds(0.2f), DelayType.UnscaledDeltaTime, cancellationToken: _token);
             _canvas.enabled = false;
             // 닫은 Esc·Enter가 도감의 다음 입력(다음 장·건너뛰기)으로 새지 않게 한 프레임 더
             await UniTask.NextFrame(_token);
@@ -94,60 +112,85 @@ namespace HistoryCrash.UI
             gameObject.AddComponent<GraphicRaycaster>();
             _group = gameObject.AddComponent<CanvasGroup>();
 
-            var _dim = NewImage("Dim", transform, null);
-            Stretch(_dim.rectTransform);
-            _dim.color = new Color(0.02f, 0.015f, 0.01f, 0.55f);
-            _dim.raycastTarget = true;   // 뒤의 책갈피가 눌리지 않게
+            _dimImg = NewGraphic<Image>("Dim", transform);
+            Stretch(_dimImg.rectTransform);
+            _dimImg.raycastTarget = true;   // 뒤의 책갈피·글자가 눌리지 않게
 
-            // 양피지 카드: 잉크 테두리 + 안쪽 종이
-            var _border = NewImage("Border", transform, null);
-            _border.color = INK;
-            _panel = _border.rectTransform;
-            _panel.anchorMin = _panel.anchorMax = _panel.pivot = new Vector2(0.5f, 0.5f);
-            _panel.sizeDelta = PANEL_SIZE;
-            var _paper = NewImage("Paper", _panel, null);
-            _paper.color = PAPER;
-            var _pr = _paper.rectTransform; Stretch(_pr); _pr.offsetMin = new Vector2(5f, 5f); _pr.offsetMax = new Vector2(-5f, -5f);
+            // 양피지(기준 크기 = 그림 px, 화면에서는 _sheetWidth에 맞춤)
+            var _sheetGo = new GameObject("Sheet", typeof(RectTransform));
+            _sheet = (RectTransform)_sheetGo.transform; _sheet.SetParent(transform, false);
+            _sheet.anchorMin = _sheet.anchorMax = _sheet.pivot = new Vector2(0.5f, 0.5f);
+            _sheet.sizeDelta = SHEET_PX;
+            var _sheetScale = _sheetWidth / SHEET_PX.x;
+            var _holder = new GameObject("Scaled", typeof(RectTransform)).GetComponent<RectTransform>();
+            // 펼침 연출(Sheet의 Y 크기)과 표시 크기를 나눠 둠
+            _holder.SetParent(_sheet, false); _holder.anchorMin = _holder.anchorMax = _holder.pivot = new Vector2(0.5f, 0.5f);
+            _holder.sizeDelta = SHEET_PX; _holder.localScale = Vector3.one * _sheetScale;
 
-            _title = Label(_pr, TUTORIAL_TITLE, 70f, 40f, INK);
-            Ornament(_pr, 118f);
-            _body = Label(_pr, TUTORIAL_BODY, 178f, 24f, INK_SOFT, 680f, 90f);
+            var _tex = Resources.Load<Texture2D>(PARCHMENT);
+            // 그림자: 같은 찢긴 모양을 검게 해서 살짝 아래·오른쪽에
+            var _shadow = NewGraphic<RawImage>("Shadow", _holder);
+            Stretch(_shadow.rectTransform); _shadow.rectTransform.anchoredPosition = new Vector2(10f, -14f);
+            _shadow.texture = _tex; _shadow.color = _tex ? new Color(0f, 0f, 0f, 0.55f) : Color.clear;
+            var _paper = NewGraphic<RawImage>("Paper", _holder);
+            Stretch(_paper.rectTransform);
+            _paper.texture = _tex; _paper.color = _tex ? Color.white : PAPER;
 
-            var _skip = Label(_pr, GameLanguage.T("건너뛰기", "Skip"), 285f, 34f, INK, 260f);
-            _skip.rectTransform.anchoredPosition += new Vector2(-170f, 0f);
+            // 글자·버튼은 펼쳐진 뒤에 나타나도록 한 묶음
+            var _content = new GameObject("Content", typeof(RectTransform), typeof(CanvasGroup)).GetComponent<RectTransform>();
+            _content.SetParent(_holder, false); Stretch(_content);
+            _contentGroup = _content.GetComponent<CanvasGroup>();
+
+            _title = Label(_content, "Title", 512f, 96f, 800f, 70f, INK);
+            Ornament(_content, 512f, 146f, 380f);
+            _body = Label(_content, "Body", 512f, 204f, 880f, 90f, INK_SOFT);
+            _body.lineSpacing = 8f;
+
+            var _skip = Label(_content, "Skip", 512f - 190f, 276f, 320f, 56f, INK);
+            SetText(_skip, GameLanguage.T("건너뛰기", "Skip"), 34f);
             MakeButton(_skip, () => _answer = 1);
-            var _stay = Label(_pr, GameLanguage.T("계속 보기", "Keep Reading"), 285f, 34f, INK, 260f);
-            _stay.rectTransform.anchoredPosition += new Vector2(170f, 0f);
-            MakeButton(_stay, () => _answer = 2);
-            Label(_pr, GameLanguage.T("Enter  건너뛰기   ·   Esc  계속 보기", "Enter  Skip   ·   Esc  Keep reading"), 338f, 18f, INK_SOFT, 600f);
-        }
-
-        // 구분선 가운데에 마름모 장식(설정창 그림)
-        private void Ornament(RectTransform _parent, float _top)
-        {
-            var _line = NewImage("Line", _parent, Sprite("UI_Settings_Line"));
-            _line.color = _line.sprite ? Color.white : INK_SOFT;
-            PlaceTop(_line.rectTransform, _top, 420f, 2f);
-            var _dia = NewImage("Diamond", _parent, Sprite("UI_Settings_Diamond"));
+            var _dia = NewGraphic<Image>("Diamond", _content);
+            _dia.sprite = Resources.Load<Sprite>(TEX + "UI_Settings_Diamond");
             _dia.color = _dia.sprite ? Color.white : INK;
-            PlaceTop(_dia.rectTransform, _top, 12f, 12f);
+            Place(_dia.rectTransform, 512f, 276f, 12f, 12f);
+            var _stay = Label(_content, "Stay", 512f + 190f, 276f, 320f, 56f, INK);
+            SetText(_stay, GameLanguage.T("계속 보기", "Keep Reading"), 34f);
+            MakeButton(_stay, () => _answer = 2);
+
+            var _hint = Label(_content, "Hint", 512f, 336f, 600f, 30f, INK_SOFT);
+            SetText(_hint, GameLanguage.T("Enter  건너뛰기   ·   Esc  계속 보기", "Enter  Skip   ·   Esc  Keep reading"), 18f);
         }
 
-        private TextMeshProUGUI Label(RectTransform _parent, string _text, float _top, float _size, Color _color, float _w = 700f, float _h = 0f)
+        // 가로줄 가운데에 마름모 장식(설정창 그림)
+        private static void Ornament(RectTransform _parent, float _x, float _y, float _w)
         {
-            var _go = new GameObject("Label", typeof(RectTransform));
-            _go.transform.SetParent(_parent, false);
-            var _t = _go.AddComponent<TextMeshProUGUI>();
+            var _line = NewGraphic<Image>("Line", _parent);
+            _line.sprite = Resources.Load<Sprite>(TEX + "UI_Settings_Line");
+            _line.color = _line.sprite ? Color.white : INK_SOFT;
+            Place(_line.rectTransform, _x, _y, _w, 2f);
+            var _dia = NewGraphic<Image>("Diamond", _parent);
+            _dia.sprite = Resources.Load<Sprite>(TEX + "UI_Settings_Diamond");
+            _dia.color = _dia.sprite ? Color.white : INK;
+            Place(_dia.rectTransform, _x, _y, 12f, 12f);
+        }
+
+        private static TextMeshProUGUI Label(RectTransform _parent, string _name, float _x, float _y, float _w, float _h, Color _color)
+        {
+            var _t = NewGraphic<TextMeshProUGUI>(_name, _parent);
+            _t.color = _color; _t.alignment = TextAlignmentOptions.Center;
+            _t.textWrappingMode = TextWrappingModes.NoWrap;
+            Place(_t.rectTransform, _x, _y, _w, _h);
+            return _t;
+        }
+
+        /// <summary>한글이 있으면 한글 글꼴(조금 작게), 없으면 EB Garamond (도감 글자와 같은 규칙)</summary>
+        private void SetText(TextMeshProUGUI _t, string _text, float _size)
+        {
             bool _hangul = false;
             foreach (char _c in _text) if (_c >= 0xAC00 && _c <= 0xD7A3) { _hangul = true; break; }
-            // 한글은 한글 글꼴(조금 작게), 영어는 EB Garamond (도감 글자와 같은 규칙)
-            if (_hangul && _koFont) { _t.font = _koFont; _size *= 0.82f; }
-            else if (_enFont) _t.font = _enFont;
-            _t.text = _text; _t.fontSize = _size; _t.color = _color;
-            _t.alignment = TextAlignmentOptions.Center; _t.textWrappingMode = TextWrappingModes.Normal;
-            _t.lineSpacing = 8f; _t.raycastTarget = false;
-            PlaceTop(_t.rectTransform, _top, _w, _h > 0f ? _h : _size * 1.7f);
-            return _t;
+            if (_hangul && _koFont) { _t.font = _koFont; _t.fontSize = _size * 0.82f; }
+            else { if (_enFont) _t.font = _enFont; _t.fontSize = _size; }
+            _t.text = _text;
         }
 
         private void MakeButton(TextMeshProUGUI _label, System.Action _onClick)
@@ -169,21 +212,19 @@ namespace HistoryCrash.UI
             if (_clip && SoundManager.Instance) SoundManager.Instance.PlaySfx(_clip, _volume);
         }
 
-        private static Sprite Sprite(string _n) { return Resources.Load<Sprite>(TEX + _n); }
-
-        private static Image NewImage(string _name, Transform _parent, Sprite _s)
+        private static T NewGraphic<T>(string _name, Transform _parent) where T : Graphic
         {
             var _go = new GameObject(_name, typeof(RectTransform));
             _go.transform.SetParent(_parent, false);
-            var _i = _go.AddComponent<Image>(); _i.sprite = _s; _i.raycastTarget = false;
-            return _i;
+            var _g = _go.AddComponent<T>(); _g.raycastTarget = false;
+            return _g;
         }
 
-        // 위쪽 가운데 기준: 위에서 _top 아래에 중심이 오는 _w×_h 칸
-        private static void PlaceTop(RectTransform _rt, float _top, float _w, float _h)
+        /// <summary>양피지 그림 px 좌표(왼쪽 위 0,0)의 (x, y)를 가운데로 하는 사각형</summary>
+        private static void Place(RectTransform _rt, float _x, float _y, float _w, float _h)
         {
-            _rt.anchorMin = _rt.anchorMax = new Vector2(0.5f, 1f); _rt.pivot = new Vector2(0.5f, 0.5f);
-            _rt.anchoredPosition = new Vector2(0f, -_top); _rt.sizeDelta = new Vector2(_w, _h);
+            _rt.anchorMin = _rt.anchorMax = new Vector2(0f, 1f); _rt.pivot = new Vector2(0.5f, 0.5f);
+            _rt.anchoredPosition = new Vector2(_x, -_y); _rt.sizeDelta = new Vector2(_w, _h);
         }
 
         private static void Stretch(RectTransform _rt)
