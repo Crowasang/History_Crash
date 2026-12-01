@@ -168,8 +168,40 @@ namespace HistoryCrash.Player
         }
         private Element _heldOrbForFx = Element.Fire;
 
+        // ---------- 지팡이 빛: 무기를 쥐고 있는 동안 고리 자리에 점광원(사용자 요청 12-01) ----------
+        [Header("지팡이 빛(무기를 쥐면)")]
+        [SerializeField, Tooltip("세기(URP 점광원)")] private float _staffLightIntensity = 2f;
+        [SerializeField, Tooltip("비추는 거리(m)")] private float _staffLightRange = 3.5f;
+        [SerializeField, Tooltip("오브가 없을 때 빛 색")] private Color _staffLightNoOrb = new Color(1f, 0.82f, 0.5f);
+        private Light _staffLight;
+        private float _staffLightK;   // 0~1, 켜지고 꺼질 때 0.3초에 걸쳐
+
+        private void UpdateStaffLight()
+        {
+            bool _on = HeldStaff >= 0;
+            _staffLightK = Mathf.MoveTowards(_staffLightK, _on ? 1f : 0f, Time.deltaTime / 0.3f);
+            if (!_staffLight)
+            {
+                if (_staffLightK <= 0f) return;
+                var _staff = StaffTransform();
+                if (!_staff) return;
+                var _go = new GameObject("StaffLight");
+                _go.transform.SetParent(_staff, false);
+                _go.transform.localPosition = _socketLocal;
+                _staffLight = _go.AddComponent<Light>();
+                _staffLight.type = LightType.Point;
+                _staffLight.shadows = LightShadows.None;   // 그림자 없이(가볍게)
+            }
+            _staffLight.enabled = _staffLightK > 0f;
+            if (!_staffLight.enabled) return;
+            _staffLight.range = _staffLightRange;
+            _staffLight.color = HasOrb ? Color.Lerp(ElementInfo.Color(HeldOrb), Color.white, 0.2f) : _staffLightNoOrb;
+            _staffLight.intensity = _staffLightIntensity * _staffLightK;
+        }
+
         private void LateUpdate()
         {
+            UpdateStaffLight();
             if (!_socketOrb) return;
             _socketOrb.Rotate(Vector3.up, _socketSpin * Time.deltaTime, Space.Self);
             OrbMotion.FaceCamera(_socketOrb);   // 에너지 코어 빛 판이 화면을 보게
