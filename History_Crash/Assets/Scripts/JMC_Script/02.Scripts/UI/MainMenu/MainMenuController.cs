@@ -150,6 +150,9 @@ namespace HistoryCrash.UI
         private readonly List<CanvasGroup> _pageGroups = new List<CanvasGroup>();   // 0 = 조작법, 1~ = 튜토리얼
         private CanvasGroup _skipGroup;     // 조작법·튜토리얼 장 오른쪽 아래 '튜토리얼 건너뛰기'
         private bool _skipTutorial;
+        private bool _skipAsk;                      // 튜토리얼 건너뛰기를 눌러 확인 팝업을 띄워야 함
+        private bool _allSkipAsk;                   // 모두 건너뛰기를 눌러 확인 팝업을 띄워야 함
+        private MainMenuSkipConfirm _skipConfirm;   // '정말 건너뛸까요?' 팝업
         private CanvasGroup _allSkipGroup;  // 이야기 장 오른쪽 아래 '모두 건너뛰기'
         private bool _allSkip;
 
@@ -179,6 +182,7 @@ namespace HistoryCrash.UI
             // Settings 메뉴 = 게임 안 ESC 설정창과 같은 도감(자기 Canvas를 만들므로 따로 된 오브젝트에)
             _settings = new GameObject("UI_PauseSettings").AddComponent<PauseSettingsUI>();
             _settings.AllowEscOpen = false;   // 메인메뉴에서는 Esc로 열리지 않음(Settings 메뉴로만, 열린 창은 Esc로 닫힘)
+            _skipConfirm = new GameObject("UI_SkipConfirm").AddComponent<MainMenuSkipConfirm>();
             IntroAsync(destroyCancellationToken).Forget();
         }
 
@@ -232,7 +236,12 @@ namespace HistoryCrash.UI
                 while (_p.isPlaying && _p.frame < _hold)
                 {
                     var _kbEsc = Keyboard.current;
-                    if (_kbEsc != null && _kbEsc.escapeKey.wasPressedThisFrame) SkipAll();
+                    // 모두 건너뛰기(Esc·클릭): 영상을 멈추고 정말 건너뛸지 팝업으로 물음
+                    if (_allSkipGroup && _allSkipGroup.interactable && (_allSkipAsk || (_kbEsc != null && _kbEsc.escapeKey.wasPressedThisFrame)))
+                    {
+                        _allSkipAsk = false;
+                        if (await ConfirmSkipAllAsync(_token)) DoSkipAll();
+                    }
                     if (_skipIntro)                                       // 마지막 장면(나레이션이 다 쌓인 쪽)으로 — 소리도 같은 자리로
                     {
                         _p.frame = _hold;
@@ -607,10 +616,32 @@ namespace HistoryCrash.UI
         public void SkipIntro() { if (_bookmarkGroup && _bookmarkGroup.interactable) { _skipIntro = true; _bookmarkClicked = true; _choseBack = false; } }
 
         /// <summary>튜토리얼 건너뛰기: 남은 장을 넘기지 않고 바로 게임 씬으로</summary>
-        public void SkipTutorial() { if (_skipGroup && _skipGroup.interactable) { _skipTutorial = true; _bookmarkClicked = true; _choseBack = false; } }
+        public void SkipTutorial() { if (_skipGroup && _skipGroup.interactable) _skipAsk = true; }   // 바로 건너뛰지 않고 확인 팝업을 띄움(WaitBookmarkAsync)
 
         /// <summary>모두 건너뛰기: 이야기·조작법·튜토리얼을 모두 넘기고 바로 게임 씬으로(이야기 장에서만 보임)</summary>
-        public void SkipAll() { if (_allSkipGroup && _allSkipGroup.interactable) { _allSkip = _skipIntro = _skipTutorial = true; _bookmarkClicked = true; _choseBack = false; } }
+        public void SkipAll() { if (_allSkipGroup && _allSkipGroup.interactable) _allSkipAsk = true; }   // 바로 건너뛰지 않고 확인 팝업을 띄움
+
+        private void DoSkipAll() { _allSkip = _skipIntro = _skipTutorial = true; _bookmarkClicked = true; _choseBack = false; }
+
+        /// <summary>모두 건너뛰기 확인 팝업. 묻는 동안 이야기 영상·소리를 멈췄다가, '계속 보기'면 이어서 재생. 건너뛰면 true</summary>
+        private async UniTask<bool> ConfirmSkipAllAsync(CancellationToken _token)
+        {
+            if (!_skipConfirm) return true;
+            var _p = _vp[_front]; var _src = _as[_front];
+            bool _videoWas = _p && _p.isPlaying, _audioWas = _src && _src.isPlaying;
+            if (_videoWas) _p.Pause();
+            if (_audioWas) _src.Pause();
+            bool _yes = await _skipConfirm.AskAsync(_token,
+                GameLanguage.T("모두 건너뛸까요?", "Skip everything?"),
+                GameLanguage.T("이야기와 조작법·튜토리얼을 모두 넘기고 바로 모험을 시작합니다.\n조작법은 게임 중 Esc 설정창에서도 볼 수 있어요.",
+                               "The story, controls and tutorial will all be skipped and the adventure begins.\nYou can still check the controls in the Esc settings menu during the game."));
+            if (!_yes)
+            {
+                if (_videoWas && _p) _p.Play();
+                if (_audioWas && _src) _src.UnPause();
+            }
+            return _yes;
+        }
 
         private void ShowAllSkip(bool _on)
         {
@@ -644,8 +675,19 @@ namespace HistoryCrash.UI
                 var _kb = Keyboard.current;
                 if (_kb != null && (_kb.enterKey.wasPressedThisFrame || _kb.numpadEnterKey.wasPressedThisFrame || _kb.spaceKey.wasPressedThisFrame || _kb.rightArrowKey.wasPressedThisFrame)) { _choseBack = false; break; }
                 if (_allowBack && _kb != null && _kb.leftArrowKey.wasPressedThisFrame) { _choseBack = true; break; }
-                if (_kb != null && _kb.escapeKey.wasPressedThisFrame && _skipGroup && _skipGroup.interactable) { _skipTutorial = true; _choseBack = false; break; }
-                if (_kb != null && _kb.escapeKey.wasPressedThisFrame && _allSkipGroup && _allSkipGroup.interactable) { SkipAll(); break; }
+                // 튜토리얼 건너뛰기(Esc·클릭): 정말 건너뛸지 팝업으로 묻고, '계속 보기'면 지금 장에 그대로 머묾
+                if (_skipGroup && _skipGroup.interactable && (_skipAsk || (_kb != null && _kb.escapeKey.wasPressedThisFrame)))
+                {
+                    _skipAsk = false;
+                    if (_skipConfirm && !await _skipConfirm.AskAsync(_token)) continue;
+                    _skipTutorial = true; _choseBack = false; break;
+                }
+                if (_allSkipGroup && _allSkipGroup.interactable && (_allSkipAsk || (_kb != null && _kb.escapeKey.wasPressedThisFrame)))
+                {
+                    _allSkipAsk = false;
+                    if (!await ConfirmSkipAllAsync(_token)) continue;
+                    DoSkipAll(); break;
+                }
                 await NextFrame(_token);
             }
             _bookmarkClicked = false;
